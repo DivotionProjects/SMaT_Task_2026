@@ -4,16 +4,17 @@
 
 В примерах `N` — число разбиений по каждой оси, `K` — число шагов по времени, `T` — конечное время. Длины сторон `--Lx`, `--Ly`, `--Lz` по умолчанию равны 1.
 
-## MPI
+## MPI + CUDA
 
 **Compilation**
 
 ```bash
-make main_mpi
+make main_cuda ARCH=sm_60 HOST_COMP=mpicc
 ```
 
-**Run**
+**Run** (один или два GPU, по одному процессу MPI на каждый GPU)
 
 ```bash
-mpirun -np 4 ./main_mpi --N 128 --K 20 --T 0.01
+mpiexec -np 1 ./main_cuda --N 128 --K 20 --T 0.01
+mpiexec -np 2 ./main_cuda --N 128 --K 20 --T 0.01
 ```
