@@ -4,16 +4,16 @@
 
 В примерах `N` — число разбиений по каждой оси, `K` — число шагов по времени, `T` — конечное время. Длины сторон `--Lx`, `--Ly`, `--Lz` по умолчанию равны 1.
 
-## MPI
+## MPI + OpenMP
 
 **Compilation**
 
 ```bash
-make main_mpi
+make main_mpi_openmp
 ```
 
 **Run**
 
 ```bash
-mpirun -np 4 ./main_mpi --N 128 --K 20 --T 0.01
+OMP_NUM_THREADS=4 mpirun --bind-to none -np 4 ./main_mpi_openmp --N 128 --K 20 --T 0.01
 ```

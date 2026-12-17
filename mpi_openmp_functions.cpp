@@ -12,6 +12,7 @@ Grid make_grid(GridParams params)
     grid.wt.resize(params.K + 1);
 
     Timer timer;
+    #pragma omp parallel for private(xi, yj, zk) schedule(static)
     for(int i = params.i_start; i <= params.i_final; ++i)
     {
         std::vector<std::vector<std::vector<double>>> whi;
@@ -34,6 +35,7 @@ Grid make_grid(GridParams params)
     }
     timer.add(TIME_GRID_SPACE);
 
+    #pragma omp parallel for private(tn) schedule(static)
     for(int n = 0; n <= params.K; ++n)
     {
         tn = n != params.K ? n * params.ht : params.T;
@@ -54,6 +56,9 @@ double get_delta_u(GridParams params, const State& state, int i, int j, int k)
 void exchange_blocks(State& state)
 {
     const GridParams& params = state.params;
+    int ni = state.i_final - state.i_start + 1;
+    int nj = state.j_final - state.j_start + 1;
+    int nk = state.k_final - state.k_start + 1;
     int step[3] = {params.parts[1] * params.parts[2], params.parts[2], 1};
 
     int left, right;
@@ -78,25 +83,37 @@ void exchange_blocks(State& state)
             send_right.clear();
 
             if (axis == 0) {
+                send_left.resize(nj * nk);
+                send_right.resize(nj * nk);
+                #pragma omp parallel for collapse(2) schedule(static)
                 for(int j = state.j_start; j <= state.j_final; ++j)
                 for(int k = state.k_start; k <= state.k_final; ++k)
                 {
-                    send_left.emplace_back(state.get_value(state.i_start + periodic, j, k));
-                    send_right.emplace_back(state.get_value(state.i_final - periodic, j, k));
+                    int index = (j - state.j_start) * nk + k - state.k_start;
+                    send_left[index] = state.get_value(state.i_start + periodic, j, k);
+                    send_right[index] = state.get_value(state.i_final - periodic, j, k);
                 }
             } else if (axis == 1) {
+                send_left.resize(ni * nk);
+                send_right.resize(ni * nk);
+                #pragma omp parallel for collapse(2) schedule(static)
                 for(int i = state.i_start; i <= state.i_final; ++i)
                 for(int k = state.k_start; k <= state.k_final; ++k)
                 {
-                    send_left.emplace_back(state.get_value(i, state.j_start + periodic, k));
-                    send_right.emplace_back(state.get_value(i, state.j_final - periodic, k));
+                    int index = (i - state.i_start) * nk + k - state.k_start;
+                    send_left[index] = state.get_value(i, state.j_start + periodic, k);
+                    send_right[index] = state.get_value(i, state.j_final - periodic, k);
                 }
             } else {
+                send_left.resize(ni * nj);
+                send_right.resize(ni * nj);
+                #pragma omp parallel for collapse(2) schedule(static)
                 for(int i = state.i_start; i <= state.i_final; ++i)
                 for(int j = state.j_start; j <= state.j_final; ++j)
                 {
-                    send_left.emplace_back(state.get_value(i, j, state.k_start));
-                    send_right.emplace_back(state.get_value(i, j, state.k_final));
+                    int index = (i - state.i_start) * nj + j - state.j_start;
+                    send_left[index] = state.get_value(i, j, state.k_start);
+                    send_right[index] = state.get_value(i, j, state.k_final);
                 }
             }
 
@@ -126,6 +143,7 @@ std::pair<State, State> get_initial_states(GridParams params, const Grid& grid)
     double x, y, z;
     Timer timer;
 
+    #pragma omp parallel for collapse(3) private(x, y, z) schedule(static)
     for(int i = params.i_start; i <= params.i_final; ++i)
     for(int j = params.j_start; j <= params.j_final; ++j)
     for(int k = std::max(1, params.k_start); k <= std::min(params.k_final, params.N - 1); ++k)
@@ -139,6 +157,7 @@ std::pair<State, State> get_initial_states(GridParams params, const Grid& grid)
     exchange_blocks(u0);
     timer.reset();
 
+    #pragma omp parallel for collapse(3) schedule(static)
     for(int i = params.i_start; i <= params.i_final; ++i)
     for(int j = params.j_start; j <= params.j_final; ++j)
     for(int k = std::max(1, params.k_start); k <= std::min(params.k_final, params.N - 1); ++k)
@@ -173,17 +192,31 @@ ErrorInfo reduce_max_error(GridParams params, ErrorInfo max_error)
 ErrorInfo get_max_error(GridParams params, const Grid& grid, const State& state, unsigned n)
 {
     Timer timer;
-    ErrorInfo max_error, error;
-    double x, y, z;
+    ErrorInfo max_error;
 
-    for(int i = params.i_start; i <= params.i_final; ++i)
-    for(int j = params.j_start; j <= params.j_final; ++j)
-    for(int k = params.k_start; k <= params.k_final; ++k)
+    #pragma omp parallel
     {
-        const std::vector<double>& xyz = grid.wh[i - params.i_start][j - params.j_start][k - params.k_start];
-        x = xyz[0], y = xyz[1], z = xyz[2];
-        error = {fabs(state.get_value(i, j, k) - u_analytical(x, y, z, grid.wt[n], params)), {i, j, k}};
-        if(error > max_error) max_error = error;
+        ErrorInfo local_max_error, error;
+        double x, y, z;
+
+        #pragma omp for collapse(3) schedule(static)
+        for(int i = params.i_start; i <= params.i_final; ++i)
+        for(int j = params.j_start; j <= params.j_final; ++j)
+        for(int k = params.k_start; k <= params.k_final; ++k)
+        {
+            const std::vector<double>& xyz = grid.wh[i - params.i_start][j - params.j_start][k - params.k_start];
+            x = xyz[0], y = xyz[1], z = xyz[2];
+            error = {fabs(state.get_value(i, j, k) - u_analytical(x, y, z, grid.wt[n], params)), {i, j, k}};
+            if(error > local_max_error) local_max_error = error;
+        }
+
+        #pragma omp critical
+        {
+            if(local_max_error > max_error || (local_max_error.error == max_error.error && local_max_error.coords < max_error.coords))
+            {
+                max_error = local_max_error;
+            }
+        }
     }
 
     timer.add(TIME_MAX_ERROR);
@@ -195,25 +228,38 @@ State get_next_state(GridParams params, const Grid& grid, const std::pair<State,
     const State& u0 = prev_states.first;
     const State& u1 = prev_states.second;
     State u2(params);
-    ErrorInfo error;
-    double delta_u, x, y, z;
     max_error = ErrorInfo();
     Timer timer;
 
-    for(int i = params.i_start; i <= params.i_final; ++i)
-    for(int j = params.j_start; j <= params.j_final; ++j)
-    for(int k = params.k_start; k <= params.k_final; ++k)
+    #pragma omp parallel
     {
-        if(k > 0 && k < params.N)
+        ErrorInfo local_max_error, error;
+        double delta_u, x, y, z;
+
+        #pragma omp for collapse(3) schedule(static)
+        for(int i = params.i_start; i <= params.i_final; ++i)
+        for(int j = params.j_start; j <= params.j_final; ++j)
+        for(int k = params.k_start; k <= params.k_final; ++k)
         {
-            delta_u = get_delta_u(params, u1, i, j, k);
-            u2.u[i - params.i_start][j - params.j_start][k - params.k_start] = 2 * u1.get_value(i, j, k) - u0.get_value(i, j, k) + params.ht * params.ht * delta_u;
+            if(k > 0 && k < params.N)
+            {
+                delta_u = get_delta_u(params, u1, i, j, k);
+                u2.u[i - params.i_start][j - params.j_start][k - params.k_start] = 2 * u1.get_value(i, j, k) - u0.get_value(i, j, k) + params.ht * params.ht * delta_u;
+            }
+
+            const std::vector<double>& xyz = grid.wh[i - params.i_start][j - params.j_start][k - params.k_start];
+            x = xyz[0], y = xyz[1], z = xyz[2];
+            error = {fabs(u2.get_value(i, j, k) - u_analytical(x, y, z, grid.wt[n], params)), {i, j, k}};
+            if(error > local_max_error) local_max_error = error;
         }
 
-        const std::vector<double>& xyz = grid.wh[i - params.i_start][j - params.j_start][k - params.k_start];
-        x = xyz[0], y = xyz[1], z = xyz[2];
-        error = {fabs(u2.get_value(i, j, k) - u_analytical(x, y, z, grid.wt[n], params)), {i, j, k}};
-        if(error > max_error) max_error = error;
+        #pragma omp critical
+        {
+            if(local_max_error > max_error || (local_max_error.error == max_error.error && local_max_error.coords < max_error.coords))
+            {
+                max_error = local_max_error;
+            }
+        }
     }
 
     timer.add(TIME_NEXT_STATE);
