@@ -4,16 +4,16 @@
 
 В примерах `N` — число разбиений по каждой оси, `K` — число шагов по времени, `T` — конечное время. Длины сторон `--Lx`, `--Ly`, `--Lz` по умолчанию равны 1.
 
-## Serial
+## OpenMP
 
 **Compilation**
 
 ```bash
-make main_serial
+make main_omp
 ```
 
 **Run**
 
 ```bash
-./main_serial --N 128 --K 20 --T 0.01
+OMP_NUM_THREADS=4 ./main_omp --N 128 --K 20 --T 0.01
 ```
